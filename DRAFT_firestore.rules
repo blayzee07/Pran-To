@@ -1,0 +1,70 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 3. Primitives
+    function isValidId(id) { 
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { 
+      return isSignedIn() && request.auth.uid == userId; 
+    }
+    function isVerified() {
+      // In this environment, email_verified might be important
+      return request.auth.token.email_verified == true;
+    }
+
+    // 2. Validation Blueprints
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'lastLogin']) &&
+             data.keys().size() <= 5 &&
+             data.uid is string && data.uid == request.auth.uid &&
+             data.email is string && data.email.size() <= 256 &&
+             data.lastLogin is string;
+    }
+
+    function isValidHistory(data) {
+      return data.keys().hasAll(['videoId', 'title', 'watchedAt']) &&
+             data.keys().size() <= 5 &&
+             data.videoId is string && data.videoId.size() <= 128 &&
+             data.title is string && data.title.size() <= 500 &&
+             data.watchedAt == request.time;
+    }
+
+    function isValidOffline(data) {
+      return data.keys().hasAll(['videoId', 'title', 'savedAt']) &&
+             data.keys().size() <= 5 &&
+             data.videoId is string && data.videoId.size() <= 128 &&
+             data.title is string && data.title.size() <= 500 &&
+             data.savedAt == request.time;
+    }
+
+    // 1. Matches
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUser(incoming());
+      allow update: if isOwner(userId) && isValidId(userId) && isValidUser(incoming()) && 
+                    incoming().diff(existing()).affectedKeys().hasOnly(['lastLogin', 'displayName', 'photoURL']);
+
+      match /history/{historyId} {
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(historyId) && isValidHistory(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /offline/{videoId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(videoId) && isValidOffline(incoming());
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}
